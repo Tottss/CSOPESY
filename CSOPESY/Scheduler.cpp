@@ -1,173 +1,187 @@
 #include "Scheduler.h"
 
+#include <algorithm>
 #include <chrono>
-#include <ctime>
-#include <filesystem>
-#include <sstream>
 #include <cstdio>
+#include <iomanip>
+#include <sstream>
 
-namespace Sched
-{
-    std::string Timestamp()
-    {
-        std::time_t t = std::time(nullptr);
-        std::tm tm{};
-#ifdef _WIN32
-        localtime_s(&tm, &t);
-#else
-        localtime_r(&t, &tm);
-#endif
-        char buf[64];
-        std::strftime(buf, sizeof(buf), "%m/%d/%Y %I:%M:%S%p", &tm);
-        return buf;
-    }
+#include "Utils.h"
 
-    // Process
-    Process::Process(std::string n, int total)
-        : name(std::move(n)), createdAt(Timestamp()), totalCommands(total)
-    {
-        if (ENABLE_PRINT_LOGS)
+namespace csopesy {
+
+Scheduler::Scheduler(const Config& cfg) : cfg_(cfg), cores_(cfg.numCpu) {}
+
+Scheduler::~Scheduler() { stop(); }
+
+void Scheduler::start() {
+    if (running_.exchange(true)) return;
+    thread_ = std::thread(&Scheduler::loop, this);
+}
+
+void Scheduler::stop() {
+    if (!running_.exchange(false)) return;
+    if (thread_.joinable()) thread_.join();
+}
+
+void Scheduler::startGenerating() { generating_ = true; }
+void Scheduler::stopGenerating() { generating_ = false; }
+
+void Scheduler::loop() {
+    while (running_) {
         {
-            std::filesystem::create_directories("logs");
-            log.open("logs/" + name + ".txt");
-            log << "Process name: " << name << "\nLogs:\n\n";
+            std::lock_guard<std::mutex> lk(mtx_);
+            tick();
         }
-    }
-
-    void Process::ExecutePrint(int coreId)
-    {
-        if (!ENABLE_PRINT_LOGS) return;
-        log << "(" << Timestamp() << ") Core:" << coreId
-            << " \"Hello world from " << name << "!\"\n";
-    }
-
-    // Scheduler
-    Scheduler& Scheduler::Instance()
-    {
-        static Scheduler s;
-        return s;
-    }
-
-    void Scheduler::Start(int numProcesses, int commandsPerProcess)
-    {
-        if (running_) return;
-
-        {
-            std::lock_guard<std::mutex> lk(m_);
-            for (int i = 1; i <= numProcesses; ++i)
-            {
-                char nm[32];
-                std::snprintf(nm, sizeof(nm), "process%02d", i);
-                auto p = std::make_shared<Process>(nm, commandsPerProcess);
-                all_.push_back(p);
-                ready_.push_back(p);     
-            }
-        }
-
-        running_ = true;
-        schedThread_ = std::thread(&Scheduler::SchedulerLoop, this);
-        for (int c = 0; c < NUM_CORES; ++c)
-            workers_.emplace_back(&Scheduler::WorkerLoop, this, c);
-    }
-
-    void Scheduler::Stop()
-    {
-        if (!running_) return;
-        {
-            std::lock_guard<std::mutex> lk(m_);
-            running_ = false;
-        }
-        cv_.notify_all();
-        if (schedThread_.joinable()) schedThread_.join();
-        for (auto& w : workers_) if (w.joinable()) w.join();
-        workers_.clear();
-    }
-
-    bool Scheduler::HasFreeCore() const
-    {
-        for (int c = 0; c < NUM_CORES; ++c)
-            if (!cores_[c].job) return true;
-        return false;
-    }
-
-    
-    void Scheduler::SchedulerLoop()
-    {
-        std::unique_lock<std::mutex> lk(m_);
-        while (running_)
-        {
-            cv_.wait(lk, [&] { return !running_ || (!ready_.empty() && HasFreeCore()); });
-            if (!running_) break;
-
-            for (int c = 0; c < NUM_CORES && !ready_.empty(); ++c)
-            {
-                if (!cores_[c].job)
-                {
-                    cores_[c].job = ready_.front();
-                    ready_.pop_front();
-                }
-            }
-            cv_.notify_all();   
-        }
-    }
-
-    
-    void Scheduler::WorkerLoop(int coreId)
-    {
-        while (true)
-        {
-            std::shared_ptr<Process> p;
-            {
-                std::unique_lock<std::mutex> lk(m_);
-                cv_.wait(lk, [&] { return !running_ || cores_[coreId].job != nullptr; });
-                if (!running_) return;
-                p = cores_[coreId].job;
-            }
-
-            p->core  = coreId;
-            p->state = ProcState::Running;
-
-            while (running_ && p->executed < p->totalCommands)
-            {
-                p->ExecutePrint(coreId);
-                ++p->executed;
-                std::this_thread::sleep_for(std::chrono::milliseconds(EXEC_DELAY_MS));
-            }
-
-            if (p->executed >= p->totalCommands)
-            {
-                p->state = ProcState::Finished;
-                if (p->log.is_open()) p->log.close();
-            }
-
-            {
-                std::lock_guard<std::mutex> lk(m_);
-                cores_[coreId].job.reset();  
-            }
-            cv_.notify_all();                 
-        }
-    }
-
-    //screen -ls 
-    std::string Scheduler::StatusReport()
-    {
-        std::lock_guard<std::mutex> lk(m_);
-        std::ostringstream out;
-        const char* bar = "----------------------------------------";
-
-        out << bar << "\nRunning processes:\n";
-        for (auto& p : all_)
-            if (p->state == ProcState::Running)
-                out << p->name << "   (" << p->createdAt << ")   Core: " << p->core
-                    << "   " << p->executed << " / " << p->totalCommands << "\n";
-
-        out << "\nFinished processes:\n";
-        for (auto& p : all_)
-            if (p->state == ProcState::Finished)
-                out << p->name << "   (" << p->createdAt << ")   Finished   "
-                    << p->executed << " / " << p->totalCommands << "\n";
-
-        out << bar << "\n";
-        return out.str();
+        if (cfg_.tickMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(cfg_.tickMs));
+        else std::this_thread::yield();
     }
 }
+
+
+// One CPU cycle
+
+void Scheduler::tick() {
+    ++cycles_;
+
+    //  batch process generation ("scheduler-start")
+    if (generating_ && cycles_ % cfg_.batchProcessFreq == 0) createLocked(nextAutoName());
+
+    //  wake sleeping processes
+    for (auto it = sleeping_.begin(); it != sleeping_.end();) {
+        if ((*it)->wakeCycle <= cycles_) {
+            (*it)->state = ProcessState::Ready;
+            ready_.push_back(*it);
+            it = sleeping_.erase(it);
+        } else ++it;
+    }
+
+    // dispatch + execute one cycle on every core
+    for (int i = 0; i < static_cast<int>(cores_.size()); ++i) {
+        Core& c = cores_[i];
+        if (!c.proc && !ready_.empty()) {
+            c.proc = ready_.front();
+            ready_.pop_front();
+            c.proc->state = ProcessState::Running;
+            c.proc->core = i;
+            c.proc->quantumLeft = cfg_.quantumCycles;
+        }
+        if (c.proc) stepCore(i);
+    }
+}
+
+void Scheduler::stepCore(int idx) {
+    Core& c = cores_[idx];
+    std::shared_ptr<Process> p = c.proc;
+
+    std::uint16_t sleepTicks = 0;
+    if (p->delayLeft > 0) {
+        --p->delayLeft;                       // busy-waiting: still occupies the core
+    } else {
+        sleepTicks = p->execute(idx);
+        p->delayLeft = cfg_.delayPerExec;
+    }
+    if (p->quantumLeft > 0) --p->quantumLeft;
+
+    if (p->finished()) {
+        p->state = ProcessState::Finished;
+        p->core = -1;
+        finished_.push_back(p);
+        c.proc.reset();
+    } else if (sleepTicks > 0) {
+        p->state = ProcessState::Sleeping;
+        p->wakeCycle = cycles_ + sleepTicks;
+        p->core = -1;
+        sleeping_.push_back(p);
+        c.proc.reset();                       // SLEEP relinquishes the CPU
+    } else if (cfg_.scheduler == "rr" && p->quantumLeft == 0) {
+        p->state = ProcessState::Ready;       // time slice over: back of the queue
+        p->core = -1;
+        ready_.push_back(p);
+        c.proc.reset();
+    }
+}
+
+
+// Process creation / lookup
+
+std::string Scheduler::nextAutoName() {
+    for (;;) {
+        char buf[32];
+        std::snprintf(buf, sizeof buf, "p%02d", autoCounter_++);
+        if (!byName_.count(buf)) return buf;
+    }
+}
+
+std::shared_ptr<Process> Scheduler::createLocked(const std::string& name) {
+    std::uniform_int_distribution<std::uint64_t> dist(cfg_.minIns, cfg_.maxIns);
+    auto p = std::make_shared<Process>(nextId_++, name,
+                                       generateProgram(static_cast<std::size_t>(dist(rng_)), rng_));
+    byName_[name] = p;
+    ready_.push_back(p);
+    return p;
+}
+
+std::shared_ptr<Process> Scheduler::createProcess(const std::string& name) {
+    std::lock_guard<std::mutex> lk(mtx_);
+    if (byName_.count(name)) return nullptr;
+    return createLocked(name);
+}
+
+std::shared_ptr<Process> Scheduler::findActive(const std::string& name) {
+    std::lock_guard<std::mutex> lk(mtx_);
+    auto it = byName_.find(name);
+    if (it == byName_.end() || it->second->state == ProcessState::Finished) return nullptr;
+    return it->second;
+}
+
+
+// Reports
+
+std::string Scheduler::processInfo(const std::shared_ptr<Process>& p) {
+    std::lock_guard<std::mutex> lk(mtx_);
+    std::ostringstream o;
+    o << "Process name: " << p->name << "\n";
+    o << "ID: " << p->id << "\n";
+    o << "Logs:\n";
+    for (const auto& l : p->logs)
+        o << "(" << formatTime(l.time) << ") Core:" << l.core << " \"" << l.message << "\"\n";
+    o << "\n";
+    if (p->state == ProcessState::Finished) {
+        o << "Finished!\n";
+    } else {
+        o << "Current instruction line: " << p->pc << "\n";
+        o << "Lines of code: " << p->code.size() << "\n";
+    }
+    return o.str();
+}
+
+std::string Scheduler::utilizationReport() {
+    std::lock_guard<std::mutex> lk(mtx_);
+    int used = 0;
+    for (auto& c : cores_) if (c.proc) ++used;
+    int total = static_cast<int>(cores_.size());
+
+    std::ostringstream o;
+    o << "CPU utilization: " << (used * 100 / total) << "%\n";
+    o << "Cores used: " << used << "\n";
+    o << "Cores available: " << (total - used) << "\n";
+    o << "Queued (ready/sleeping): " << (ready_.size() + sleeping_.size()) << "\n\n";
+    o << "--------------------------------------\n";
+    o << "Running processes:\n";
+    for (int i = 0; i < total; ++i) {
+        auto& p = cores_[i].proc;
+        if (!p) continue;
+        o << std::left << std::setw(12) << p->name << " (" << formatTime(p->createdAt) << ")   "
+          << "Core: " << std::setw(4) << i << " " << p->pc << " / " << p->code.size() << "\n";
+    }
+    o << "\nFinished processes:\n";
+    for (auto& p : finished_) {
+        o << std::left << std::setw(12) << p->name << " (" << formatTime(p->createdAt) << ")   "
+          << std::setw(10) << "Finished" << " " << p->code.size() << " / " << p->code.size() << "\n";
+    }
+    o << "--------------------------------------\n";
+    return o.str();
+}
+
+} 

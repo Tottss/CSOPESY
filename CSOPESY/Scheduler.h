@@ -1,67 +1,68 @@
 #pragma once
-
 #include <atomic>
-#include <condition_variable>
 #include <deque>
-#include <fstream>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
 
-namespace Sched
-{
-    constexpr int  NUM_CORES         = 4;
-    constexpr int  EXEC_DELAY_MS     = 100;  // time one print command "takes" on a core
-    // Homework only: one log file per process. SET TO false FOR THE MACHINE PROJECT.
-    constexpr bool ENABLE_PRINT_LOGS = true;
+#include "Config.h"
+#include "Process.h"
 
-    enum class ProcState { Ready, Running, Finished };
+namespace csopesy {
 
-    struct Process
-    {
-        std::string          name;
-        std::string          createdAt;
-        int                  totalCommands;
-        std::atomic<int>     executed{0};
-        std::atomic<int>     core{-1};
-        std::atomic<ProcState> state{ProcState::Ready};
-        std::ofstream        log;
+// Tick-driven CPU scheduler (FCFS or Round Robin). One scheduler thread advances the
+// global CPU cycle counter and steps every core once per cycle.
+class Scheduler {
+public:
+    explicit Scheduler(const Config& cfg);
+    ~Scheduler();
 
-        Process(std::string n, int total);
-        void ExecutePrint(int coreId);   // one "print" command
-    };
+    void start();
+    void stop();
 
-    class Scheduler
-    {
-    public:
-        static Scheduler& Instance();
+    void startGenerating();   // "scheduler-start"
+    void stopGenerating();    // "scheduler-stop"
+    bool isGenerating() const { return generating_; }
 
-        // Creates N processes (in order) and starts 1 scheduler thread + NUM_CORES worker threads.
-        void Start(int numProcesses, int commandsPerProcess);
-        void Stop();
+    // "screen -s": returns nullptr if the name is already taken.
+    std::shared_ptr<Process> createProcess(const std::string& name);
+    // "screen -r": returns nullptr if not found or already finished.
+    std::shared_ptr<Process> findActive(const std::string& name);
 
-        // Text for the "screen -ls" command.
-        std::string StatusReport();
+    std::string processInfo(const std::shared_ptr<Process>& p);  // "process-smi"
+    std::string utilizationReport();                              // "screen -ls" / "report-util"
 
-    private:
-        Scheduler() = default;
-        void SchedulerLoop();
-        void WorkerLoop(int coreId);
-        bool HasFreeCore() const;
+    const Config& config() const { return cfg_; }
 
-        struct CoreSlot { std::shared_ptr<Process> job; };
+private:
+    struct Core { std::shared_ptr<Process> proc; };
 
-        std::mutex                            m_;
-        std::condition_variable               cv_;
-        std::atomic<bool>                     running_{false};
-        std::deque<std::shared_ptr<Process>>  ready_;     // FCFS queue
-        std::vector<std::shared_ptr<Process>> all_;       // creation order, for reporting
-        CoreSlot                              cores_[NUM_CORES];
-        std::thread                           schedThread_;
-        std::vector<std::thread>              workers_;
-    };
+    void loop();
+    void tick();
+    void stepCore(int idx);
+    std::shared_ptr<Process> createLocked(const std::string& name);
+    std::string nextAutoName();
 
-    std::string Timestamp();   // (MM/DD/YYYY HH:MM:SSAM)
+    Config cfg_;
+    std::mutex mtx_;
+    std::thread thread_;
+    std::atomic<bool> running_{false};
+    std::atomic<bool> generating_{false};
+
+    std::uint64_t cycles_ = 0;
+    int nextId_ = 1;
+    int autoCounter_ = 1;
+    std::mt19937 rng_{std::random_device{}()};
+
+    std::vector<Core> cores_;
+    std::deque<std::shared_ptr<Process>> ready_;
+    std::vector<std::shared_ptr<Process>> sleeping_;
+    std::vector<std::shared_ptr<Process>> finished_;
+    std::map<std::string, std::shared_ptr<Process>> byName_;
+};
+
 }

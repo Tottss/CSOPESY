@@ -1,38 +1,21 @@
 #pragma once
-
-#include "imgui.h"
+#include <cstdint>
 #include <string>
-#include <vector>
 
-namespace Config
-{
-    struct ProcessEntry
-    {
-        std::string name;
-        int         pid;
-        std::string status;
-        float       cpuPercent;
-        float       memoryMB;
-    };
+namespace csopesy {
 
-    extern std::string WINDOW_TITLE;
-    extern int         WINDOW_WIDTH;
-    extern int         WINDOW_HEIGHT;
+struct Config {
+    std::uint32_t numCpu = 4;            // [1, 128]
+    std::string   scheduler = "rr";      // "fcfs" | "rr"
+    std::uint64_t quantumCycles = 5;     // [1, 2^32]
+    std::uint64_t batchProcessFreq = 1;  // [1, 2^32]
+    std::uint64_t minIns = 1000;         // [1, 2^32]
+    std::uint64_t maxIns = 2000;         // [1, 2^32]
+    std::uint64_t delayPerExec = 0;      // [0, 2^32]
+    std::uint32_t tickMs = 5;            
 
-    extern float       TASKBAR_HEIGHT;
-    extern bool        TASKBAR_AT_BOTTOM; // true = bottom, false = top
+    // Reads a space-separated config file. Returns false and fills `error` on failure.
+    static bool load(const std::string& path, Config& out, std::string& error);
+};
 
-    extern ImU32       WALLPAPER_TOP_LEFT;
-    extern ImU32       WALLPAPER_TOP_RIGHT;
-    extern ImU32       WALLPAPER_BOTTOM_RIGHT;
-    extern ImU32       WALLPAPER_BOTTOM_LEFT;
-
-    extern std::vector<ProcessEntry> DUMMY_PROCESSES;
-    extern float       TOTAL_SYSTEM_MEMORY_MB;
-    extern std::string CLOCK_FORMAT;
-    extern bool        TASK_MANAGER_WOBBLE;
-
-    float GetEffectiveTaskbarHeight(float displayHeight);
-    void  ResetToDefaults();
-    bool  LoadFromFile(const std::string& filename = "config.txt");
 }
