@@ -365,3 +365,7 @@ FodyWeavers.xsd
 # CSOPESY runtime outputs
 csopesy-backing-store.txt
 csopesy-log.txt
+
+# CMake build directory
+build/
+

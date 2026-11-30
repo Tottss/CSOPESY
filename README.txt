@@ -2,13 +2,23 @@ CSOPESY Major Output: Multitasking OS with Demand Paging and CLI
 Group members: Saoud A. Abdulrahman, Jeruel I. Fabricante, and Anousheh Monick R. Galvez
 Entry file (main function): CSOPESY/main.cpp
 
-HOW TO RUN
+HOW TO RUN (Visual Studio - Windows)
 1. Open CSOPESY.slnx in Visual Studio 2022 (17.10+) or Visual Studio 2026.
    (If asked to retarget the platform toolset, accept - v143 = VS2022, v145 = VS2026.)
 2. Select x64 + Debug (or Release), then press Ctrl+F5.
 3. config.txt is read from the working directory (project folder when debugging,
    and it is also copied next to the .exe after each build).
    Edit config.txt only - no recompiling needed.
+
+HOW TO RUN (macOS / Linux / CMake)
+1. Configure and build:
+   cmake -B build
+   cmake --build build
+2. Run from build/ (config.txt is copied there automatically) or from CSOPESY/:
+   cd build && ./csopesy
+   (Or compile directly without CMake:
+    g++ -std=c++17 -O2 -pthread CSOPESY/*.cpp -o csopesy && cd CSOPESY && ../csopesy
+    Use clang++ instead of g++ on macOS if preferred.)
 
 COMMANDS
  initialize                              read config.txt and start the scheduler (required first)
