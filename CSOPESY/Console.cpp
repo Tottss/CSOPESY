@@ -1,17 +1,21 @@
 #include "Console.h"
 
+#include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <sstream>
 
 #include "Utils.h"
 
 namespace csopesy {
 
 namespace {
+
 const char* PROMPT = "root:\\> ";
+constexpr std::uint64_t MIN_PROC_MEM = 64ULL;
+constexpr std::uint64_t MAX_PROC_MEM = 65536ULL;
 
 std::vector<std::string> tokenize(const std::string& line) {
     std::vector<std::string> t;
@@ -46,6 +50,22 @@ std::vector<std::string> tokenize(const std::string& line) {
     if (inToken) t.push_back(std::move(cur));
     return t;
 }
+
+bool parseValidProcMem(const std::string& s, std::size_t& out) {
+    if (s.empty() || !std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c); })) {
+        return false;
+    }
+    std::uint64_t v = 0;
+    try {
+        v = std::stoull(s);
+    } catch (...) {
+        return false;
+    }
+    if (!isPowerOfTwoInRange(v, MIN_PROC_MEM, MAX_PROC_MEM)) return false;
+    out = static_cast<std::size_t>(v);
+    return true;
+}
+
 } // namespace
 
 void Console::printBanner() const {
@@ -60,9 +80,10 @@ void Console::printBanner() const {
               << "Jeruel I. Fabricante\n\n"
               << "Anousheh Monick R. Galvez\n\n"
               << "Saoud A. Abdulrahman\n\n"
-              << "Last updated: 10-06-2025\n"
+              << "Last updated: 09-18-2026\n"
               << "----------------------------------------------\n"
-              << "Commands: initialize, screen -s <name>, screen -r <name>, screen -ls,\n"
+              << "Commands: initialize, screen -s <name> <mem>, screen -c <name> <mem> \"<ins>\",\n"
+              << "          screen -r <name>, screen -ls, process-smi, vmstat,\n"
               << "          scheduler-start, scheduler-stop, report-util, clear, exit\n\n";
 }
 
@@ -91,6 +112,10 @@ int Console::run() {
             printBanner();
         } else if (cmd == "screen") {
             handleScreen(t);
+        } else if (cmd == "process-smi") {
+            std::cout << sched_->processSmiReport();
+        } else if (cmd == "vmstat") {
+            std::cout << sched_->vmstatReport();
         } else if (cmd == "scheduler-start" || cmd == "scheduler-test") {
             if (sched_->isGenerating()) std::cout << "Scheduler is already generating processes.\n";
             else { sched_->startGenerating(); std::cout << "Generating dummy processes...\n"; }
@@ -122,22 +147,62 @@ void Console::doInitialize() {
               << ", quantum-cycles=" << cfg_.quantumCycles
               << ", batch-process-freq=" << cfg_.batchProcessFreq
               << ", min-ins=" << cfg_.minIns << ", max-ins=" << cfg_.maxIns
-              << ", delay-per-exec=" << cfg_.delayPerExec << "\n";
+              << ", delay-per-exec=" << cfg_.delayPerExec
+              << ", max-overall-mem=" << cfg_.maxOverallMem
+              << ", mem-per-frame=" << cfg_.memPerFrame
+              << ", min-mem-per-proc=" << cfg_.minMemPerProc
+              << ", max-mem-per-proc=" << cfg_.maxMemPerProc << "\n";
 }
 
 void Console::handleScreen(const std::vector<std::string>& a) {
     if (a.size() == 2 && a[1] == "-ls") {
         std::cout << sched_->utilizationReport();
-    } else if (a.size() == 3 && a[1] == "-s") {
-        auto p = sched_->createProcess(a[2]);
+    } else if (a.size() >= 2 && a[1] == "-s") {
+        if (a.size() != 4) {
+            std::cout << "Usage: screen -s <process_name> <process_memory_size>\n";
+            return;
+        }
+        std::size_t memSize = 0;
+        if (!parseValidProcMem(a[3], memSize)) {
+            std::cout << "invalid memory allocation\n";
+            return;
+        }
+        auto p = sched_->createProcess(a[2], memSize);
+        if (!p) { std::cout << "Process " << a[2] << " already exists.\n"; return; }
+        attach(p);
+    } else if (a.size() >= 2 && a[1] == "-c") {
+        if (a.size() != 5) {
+            std::cout << "invalid command\n";
+            return;
+        }
+        std::size_t memSize = 0;
+        if (!parseValidProcMem(a[3], memSize)) {
+            std::cout << "invalid memory allocation\n";
+            return;
+        }
+        std::vector<Instruction> code;
+        std::string err;
+        if (!parseUserInstructions(a[4], code, err)) {
+            std::cout << "invalid command\n";
+            return;
+        }
+        auto p = sched_->createCustomProcess(a[2], memSize, std::move(code));
         if (!p) { std::cout << "Process " << a[2] << " already exists.\n"; return; }
         attach(p);
     } else if (a.size() == 3 && a[1] == "-r") {
-        auto p = sched_->findActive(a[2]);
-        if (!p) { std::cout << "Process " << a[2] << " not found.\n"; return; }
-        attach(p);
+        auto res = sched_->lookupScreen(a[2]);
+        if (res.status == ScreenLookupStatus::NotFound) {
+            std::cout << "Process " << a[2] << " not found.\n";
+            return;
+        }
+        if (res.status == ScreenLookupStatus::Violated) {
+            std::cout << res.proc->violationMessage() << "\n";
+            return;
+        }
+        attach(res.proc);
     } else {
-        std::cout << "Usage: screen -s <process name> | screen -r <process name> | screen -ls\n";
+        std::cout << "Usage: screen -s <name> <mem> | screen -c <name> <mem> \"<ins>\" | "
+                     "screen -r <name> | screen -ls\n";
     }
 }
 
@@ -165,4 +230,4 @@ void Console::doReportUtil() {
     std::cout << "Report generated at " << std::filesystem::absolute(path).string() << "!\n";
 }
 
-} 
+} // namespace csopesy

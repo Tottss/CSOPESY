@@ -24,4 +24,4 @@ private:
     std::unique_ptr<Scheduler> sched_;
 };
 
-}
+} // namespace csopesy

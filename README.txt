@@ -1,4 +1,4 @@
-CSOPESY Major Output: Process Scheduler and CLI
+CSOPESY Major Output: Multitasking OS with Demand Paging and CLI
 Group members: Saoud A. Abdulrahman, Jeruel I. Fabricante, and Anousheh Monick R. Galvez
 Entry file (main function): CSOPESY/main.cpp
 
@@ -11,23 +11,29 @@ HOW TO RUN
    Edit config.txt only - no recompiling needed.
 
 COMMANDS
- initialize        read config.txt and start the scheduler (required first)
- screen -s <name>  create a process and attach to its screen
- screen -r <name>  re-attach to a running process (not found if finished)
- screen -ls        CPU utilization + running/finished processes
- scheduler-start   generate dummy processes (p01, p02, ...) every batch-process-freq cycles
- scheduler-stop    stop generating dummy processes
- report-util       save the "screen -ls" report to csopesy-log.txt
- exit              leave a process screen / quit the emulator
+ initialize                              read config.txt and start the scheduler (required first)
+ screen -s <name> <mem>                  create a process with <mem> bytes and attach to its screen
+ screen -c <name> <mem> "<instructions>" create a process with 1-50 custom instructions and attach
+ screen -r <name>                        re-attach to a running process (or report violation/not found)
+ screen -ls                              CPU utilization + running/finished processes
+ process-smi                             summarized CPU and memory usage per resident process
+ vmstat                                  detailed memory, CPU tick, and paging counters
+ scheduler-start                         generate dummy processes (p01, p02, ...) every batch-process-freq cycles
+ scheduler-stop                          stop generating dummy processes
+ report-util                             save the "screen -ls" report to csopesy-log.txt
+ clear                                   clear the screen and reprint the banner
+ exit                                    leave a process screen / quit the emulator
  Inside a process screen: process-smi, exit
 
 CONFIG (config.txt)
  num-cpu [1,128] | scheduler "fcfs"|"rr" | quantum-cycles | batch-process-freq
  min-ins | max-ins | delay-per-exec
+ max-overall-mem | mem-per-frame | min-mem-per-proc | max-mem-per-proc  (powers of 2 in [64, 65536])
  optional extra: tick-ms (real milliseconds per CPU cycle, default 5)
 
 FILES
- Config.*     config.txt parsing + validation
- Process.*    instructions (PRINT/DECLARE/ADD/SUBTRACT/SLEEP/FOR), random program generator
- Scheduler.*  tick-based FCFS / Round-Robin scheduler, reports
- Console.*    command interpreter, main menu, screen multiplexer
+ Config.*         config.txt parsing + validation
+ MemoryManager.*  demand paging allocator, LRU eviction, csopesy-backing-store.txt persistence
+ Process.*        instructions (PRINT/DECLARE/ADD/SUBTRACT/SLEEP/READ/WRITE/FOR), 32-var symbol table, parser
+ Scheduler.*      tick-based FCFS / Round-Robin scheduler, memory/utilization reports
+ Console.*        command interpreter, main menu, screen multiplexer
