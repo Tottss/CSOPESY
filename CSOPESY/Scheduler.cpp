@@ -56,7 +56,8 @@ void Scheduler::tick() {
         } else ++it;
     }
 
-    // dispatch + execute one cycle on every core
+    // dispatch ready processes to idle cores before stepping any core so a
+    // process preempted on an earlier core cannot run twice in the same cycle
     for (int i = 0; i < static_cast<int>(cores_.size()); ++i) {
         Core& c = cores_[i];
         if (!c.proc && !ready_.empty()) {
@@ -66,7 +67,11 @@ void Scheduler::tick() {
             c.proc->core = i;
             c.proc->quantumLeft = cfg_.quantumCycles;
         }
-        if (c.proc) stepCore(i);
+    }
+
+    // execute one cycle on every busy core
+    for (int i = 0; i < static_cast<int>(cores_.size()); ++i) {
+        if (cores_[i].proc) stepCore(i);
     }
 }
 
@@ -79,7 +84,7 @@ void Scheduler::stepCore(int idx) {
         --p->delayLeft;                       // busy-waiting: still occupies the core
     } else {
         sleepTicks = p->execute(idx);
-        p->delayLeft = cfg_.delayPerExec;
+        p->delayLeft = (sleepTicks > 0) ? 0 : cfg_.delayPerExec;
     }
     if (p->quantumLeft > 0) --p->quantumLeft;
 

@@ -1,5 +1,6 @@
 #include "Console.h"
 
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -13,25 +14,56 @@ namespace {
 const char* PROMPT = "root:\\> ";
 
 std::vector<std::string> tokenize(const std::string& line) {
-    std::istringstream ss(line);
     std::vector<std::string> t;
-    std::string w;
-    while (ss >> w) t.push_back(w);
+    std::string cur;
+    bool inQuotes = false;
+    bool inToken = false;
+
+    for (std::size_t i = 0; i < line.size(); ++i) {
+        char ch = line[i];
+        if (inQuotes) {
+            if (ch == '\\' && i + 1 < line.size() && (line[i + 1] == '"' || line[i + 1] == '\\')) {
+                cur.push_back(line[++i]);
+            } else if (ch == '"') {
+                inQuotes = false;
+            } else {
+                cur.push_back(ch);
+            }
+        } else if (ch == '"') {
+            inQuotes = true;
+            inToken = true;
+        } else if (std::isspace(static_cast<unsigned char>(ch))) {
+            if (inToken) {
+                t.push_back(std::move(cur));
+                cur.clear();
+                inToken = false;
+            }
+        } else {
+            cur.push_back(ch);
+            inToken = true;
+        }
+    }
+    if (inToken) t.push_back(std::move(cur));
     return t;
 }
 } // namespace
 
 void Console::printBanner() const {
-    std::cout << "----------------------------------------\n"
+    std::cout << R"(   ____  ____   ___  ____  _____ ____  __   __)" << "\n"
+              << R"(  / ___|/ ___| / _ \|  _ \| ____/ ___| \ \ / /)" << "\n"
+              << R"( | |    \___ \| | | | |_) |  _| \___ \  \ V / )" << "\n"
+              << R"( | |___  ___) | |_| |  __/| |___ ___) |  | |  )" << "\n"
+              << R"(  \____||____/ \___/|_|   |_____|____/   |_|  )" << "\n"
+              << "----------------------------------------------\n"
               << "Welcome to CSOPESY Emulator!\n\n"
               << "Developers:\n"
               << "Jeruel I. Fabricante\n\n"
               << "Anousheh Monick R. Galvez\n\n"
               << "Saoud A. Abdulrahman\n\n"
               << "Last updated: 10-06-2025\n"
-              << "----------------------------------------\n"
+              << "----------------------------------------------\n"
               << "Commands: initialize, screen -s <name>, screen -r <name>, screen -ls,\n"
-              << "          scheduler-start, scheduler-stop, report-util, exit\n\n";
+              << "          scheduler-start, scheduler-stop, report-util, clear, exit\n\n";
 }
 
 int Console::run() {
@@ -54,9 +86,12 @@ int Console::run() {
 
         if (cmd == "initialize") {
             std::cout << "Already initialized.\n";
+        } else if (cmd == "clear") {
+            clearScreen();
+            printBanner();
         } else if (cmd == "screen") {
             handleScreen(t);
-        } else if (cmd == "scheduler-start") {
+        } else if (cmd == "scheduler-start" || cmd == "scheduler-test") {
             if (sched_->isGenerating()) std::cout << "Scheduler is already generating processes.\n";
             else { sched_->startGenerating(); std::cout << "Generating dummy processes...\n"; }
         } else if (cmd == "scheduler-stop") {
