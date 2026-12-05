@@ -13,7 +13,7 @@ namespace csopesy {
 namespace {
 
 constexpr std::uint64_t MAX32 = 4294967296ULL;
-constexpr std::uint64_t MIN_MEM = 64ULL;
+constexpr std::uint64_t MIN_MEM = 2ULL;
 constexpr std::uint64_t MAX_MEM = 65536ULL;
 
 bool parseUInt(const std::string& s, std::uint64_t& out) {

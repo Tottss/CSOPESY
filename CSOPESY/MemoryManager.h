@@ -27,6 +27,8 @@ public:
                          std::string name,
                          std::size_t memSize,
                          std::function<std::string()> symbolSnapshotFn);
+    // False when the process has more pages than there are physical frames.
+    bool canRun(int pid) const;
 
     // Ensures Page 0 (symbol table segment) is resident in physical memory.
     void touchSymbolTable(int pid);

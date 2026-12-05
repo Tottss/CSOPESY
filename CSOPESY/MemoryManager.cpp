@@ -126,6 +126,11 @@ bool MemoryManager::checkBounds(int pid, std::uint32_t addr) const {
     return addr < it->second.memSize && (it->second.memSize - addr) >= 2;
 }
 
+bool MemoryManager::canRun(int pid) const {
+    auto it = procs_.find(pid);
+    return it != procs_.end() && it->second.pages.size() <= frames_.size();
+}
+
 bool MemoryManager::readUint16(int pid, std::uint32_t addr, std::uint16_t& out) {
     if (!checkBounds(pid, addr)) return false;
 
